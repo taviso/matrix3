@@ -567,12 +567,26 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
                 ifr.src = `/frame.html?${params.toString()}`;
                 document.body.appendChild(ifr);
             });
+
+            // Also verify a sandboxed (<iframe sandbox>) subframe with an HTTP Link: preload header
+            await new Promise((resolve) => {
+                const sandboxed = document.createElement('iframe');
+                sandboxed.sandbox = '';
+                const params = new URLSearchParams();
+                params.append('hdr', 'Link');
+                params.append('value', '<https://link-sandboxed.example.gov/app.js>; rel=preload; as=script');
+                params.append('t', String(Date.now()));
+                sandboxed.onload = resolve;
+                sandboxed.src = `/frame.html?${params.toString()}`;
+                document.body.appendChild(sandboxed);
+            });
         });
 
         const report = await openPanel('report');
         await expect(await getSourceCheckbox(report, 'https://*.example.net', 'script-src').locator()).toHaveClass(/violation/);
         await expect(await getSourceCheckbox(report, 'https://*.example.org', 'script-src').locator()).toHaveClass(/violation/);
         await expect(await getSourceCheckbox(report, 'https://*.example.com', 'connect-src').locator()).toHaveClass(/violation/);
+        await expect(await getSourceCheckbox(report, 'https://*.example.gov', 'script-src').locator()).toHaveClass(/violation/);
 
         // 2. Interactive Header Builder UI (`#header-builder-name`, `#header-builder-value`, custom "Other…", `#headers`)
         //    and `X-Frame-Options: DENY` preservation (`AncestorThrottle::EvaluateXFrameOptions`):
@@ -864,5 +878,26 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
                 .trim();
         });
         expect(sanitized).toBe("script-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:;");
+    });
+
+    test('7. CSP violations triggered by the previous page during navigation (pagehide/unload) are dropped after reload', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/reset');
+
+        const report = await openPanel('report');
+        await testbench.evaluate(() => {
+            window.addEventListener('pagehide', () => {
+                fetch('https://stale-unload.example.org/beacon').catch(() => {});
+            });
+        });
+
+        await testbench.reload();
+        await waitForPanelIdle(report);
+
+        await expect(report.locator('table#sources tbody tr th[title="https://*.example.org"]')).toHaveCount(0);
     });
 });

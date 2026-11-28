@@ -233,6 +233,24 @@ test.describe('Special Contexts, Redirects, Schemes, Subframes, & Resource Caps'
                 await vt.delServiceWorker(`sw${i}.com`);
             }
 
+            // 5. Verify hitting kMaxDocuments (1024) on one navigation and then calling resetViolations
+            //    Still drops old documentIds via hasDocument, but allows new documents on the next page load.
+            for (let i = 0; i < 1024; i++) {
+                await vt.addDocument(9997, `old-doc-${i}`, 'https://oldpage.example/');
+            }
+            await vt.resetViolations(9997);
+            const staleDocAllowed = await vt.hasDocument(9997, 'old-doc-0');
+            const preCommitDocAllowed = await vt.hasDocument(9997, 'new-main-doc');
+            await vt.addDocument(9997, 'new-main-doc', 'https://newpage.example/');
+            await vt.addDocument(9997, 'new-srcdoc', 'about:srcdoc', 'new-main-doc');
+            const newSrcdocAttributed = await vt.addTabViolation(9997, {
+                report: { 'document-uri': 'about' },
+                directive: 'script-src',
+                blocked: new URL('https://cdn.example.net/a.js'),
+                documentId: 'new-srcdoc',
+            });
+            await vt.resetTab(9997);
+
             return {
                 repeatAtCapAdded,
                 countBeforeOverflow,
@@ -251,6 +269,9 @@ test.describe('Special Contexts, Redirects, Schemes, Subframes, & Resource Caps'
                 swCount,
                 swOldestEvicted,
                 swNewestKept,
+                staleDocAllowed,
+                preCommitDocAllowed,
+                newSrcdocAttributed,
             };
         });
         expect(trackerCaps).toEqual({
@@ -271,6 +292,9 @@ test.describe('Special Contexts, Redirects, Schemes, Subframes, & Resource Caps'
             swCount: 1024,
             swOldestEvicted: true,
             swNewestKept: true,
+            staleDocAllowed: false,
+            preCommitDocAllowed: true,
+            newSrcdocAttributed: true,
         });
     });
 

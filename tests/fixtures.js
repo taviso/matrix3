@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test as base, chromium, expect } from '@playwright/test';
 
@@ -116,29 +118,48 @@ export function getSourceCheckbox(panelPage, source, directive, tableSelector = 
             return row.locator('td').nth(colIdx - 1).locator('input[type="checkbox"]');
         },
         async check() {
-            const loc = await this.locator();
-            await loc.check({ force: true });
-            await waitForPanelIdle(panelPage);
+            await expect(async () => {
+                await waitForPanelIdle(panelPage);
+                const loc = await this.locator();
+                await loc.check({ force: true, timeout: 2000 });
+                await waitForPanelIdle(panelPage);
+                await expect(loc).toBeChecked({ timeout: 1000 });
+            }).toPass({ timeout: 10000 });
         },
         async uncheck() {
-            const loc = await this.locator();
-            await loc.uncheck({ force: true });
-            await waitForPanelIdle(panelPage);
+            await expect(async () => {
+                await waitForPanelIdle(panelPage);
+                const loc = await this.locator();
+                await loc.uncheck({ force: true, timeout: 2000 });
+                await waitForPanelIdle(panelPage);
+                await expect(loc).not.toBeChecked({ timeout: 1000 });
+            }).toPass({ timeout: 10000 });
         },
     };
 }
 
 export const test = base.extend({
-    browserContext: [async ({}, use) => {
+    testbenchPort: [async ({}, use) => {
+        const port = Number(execFileSync('python3', [path.join(kToolsPath, 'csptest.py'), '-d', '0']));
+        try {
+            await use(port);
+        } finally {
+            await fetch(`http://127.0.0.1:${port}/quit`).catch(() => {});
+        }
+    }, { scope: 'worker' }],
+
+    browserContext: [async ({ testbenchPort }, use) => {
+        const extDir = fs.mkdtempSync(path.join(os.tmpdir(), 'matrix3-ext-'));
+        const extZip = path.join(extDir, 'ext.zip');
+        execFileSync('make', ['-o', 'version.json', extZip], { cwd: kExtensionPath, stdio: 'ignore' });
+        execFileSync('unzip', ['-q', extZip, '-d', extDir]);
+
         const context = await chromium.launchPersistentContext('', {
             channel: 'chromium',
             args: [
-                `--disable-extensions-except=${kExtensionPath}`,
-                `--load-extension=${kExtensionPath}`,
-                '--disable-background-timer-throttling',
-                '--disable-backgrounding-occluded-windows',
-                '--disable-renderer-backgrounding',
-                '--host-resolver-rules=MAP *.testbench.com 127.0.0.1, MAP testbench.com 127.0.0.1, MAP *.github.io 127.0.0.1, MAP github.io 127.0.0.1, MAP chromewebstore.google.com 127.0.0.1, MAP ::1 127.0.0.1, MAP 2001:db8::* 127.0.0.1',
+                `--disable-extensions-except=${extDir}`,
+                `--load-extension=${extDir}`,
+                `--host-resolver-rules=MAP *:8123 127.0.0.1:${testbenchPort}`,
             ],
         });
 
@@ -185,8 +206,12 @@ export const test = base.extend({
             return route.fulfill({ status: 200, headers: cors, contentType: 'text/plain', body: 'ok' });
         });
 
-        await use(context);
-        await context.close();
+        try {
+            await use(context);
+        } finally {
+            await context.close();
+            fs.rmSync(extDir, { recursive: true, force: true });
+        }
     }, { scope: 'worker' }],
 
     context: async ({ browserContext }, use) => {
@@ -257,6 +282,15 @@ export const test = base.extend({
     openPanel: async ({ browserContext, extensionId, testbench }, use) => {
         const open = async (panelName = 'report') => {
             const panelPage = await browserContext.newPage();
+            // Keep Viz producing frames on the background panel tab so Playwright's
+            // requestAnimationFrame stability check doesn't throttle to 1Hz.
+            try {
+                const cdp = await browserContext.newCDPSession(panelPage);
+                cdp.on('Page.screencastFrame', ({ sessionId }) => {
+                    cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+                });
+                await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 1, maxHeight: 1 });
+            } catch {}
             // Restore testbench as the active tab BEFORE navigating the panel page
             // so sidepanel.getActiveTab() sees testbench during initial load and
             // no spurious chrome.tabs.onActivated fires afterwards.

@@ -187,11 +187,23 @@ def create_server(port):
 
 
 def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
+    args = sys.argv[1:]
+    daemon = '-d' in args
+    if daemon:
+        args.remove('-d')
+    port = int(args[0]) if args else 8000
     with create_server(port) as server:
         actual = server.server_address[1]
-        print(f'CSP testbench at http://127.0.0.1:{actual}/ and http://[::1]:{actual}/')
-        print(f'PORT={actual}', flush=True)
+        if daemon:
+            print(actual, flush=True)
+            if os.fork() > 0:
+                os._exit(0)
+            devnull = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(devnull, fd)
+            os.close(devnull)
+        else:
+            print(f'CSP testbench at http://127.0.0.1:{actual}/ and http://[::1]:{actual}/', flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
