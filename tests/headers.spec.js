@@ -893,9 +893,15 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
             window.addEventListener('pagehide', () => {
                 fetch('https://stale-unload.example.org/beacon').catch(() => {});
             });
+            // Start a navigation and immediately supersede it with a second navigation
+            // so webNavigation.onBeforeNavigate fires twice before onCommitted.
+            location.href = '/?first=1';
+            setTimeout(() => {
+                location.href = '/?second=1';
+            }, 0);
         });
 
-        await testbench.reload();
+        await expect(testbench).toHaveURL(/\?second=1/);
         await waitForPanelIdle(report);
 
         await expect(report.locator('table#sources tbody tr th[title="https://*.example.org"]')).toHaveCount(0);

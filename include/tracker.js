@@ -240,7 +240,8 @@ export default class ViolationTracker {
 
         tab.policy = Object.create(null);
         // Remember old documentIds so late unload reports are dropped after reload.
-        tab.stale = new Set(tab.documents.keys());
+        if (tab.documents.size)
+            tab.stale = new Set(tab.documents.keys());
         tab.documents.clear();
         tab.redirects.clear();
         this.#saveState();
