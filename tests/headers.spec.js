@@ -907,6 +907,45 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
         await expect(report.locator('table#sources tbody tr th[title="https://*.example.org"]')).toHaveCount(0);
     });
 
+    test('8. stale documentIds survive service worker suspension across a slow navigation', async ({
+        context,
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/reset');
+        const report = await openPanel('report');
+
+        await testbench.evaluate(() => {
+            window.addEventListener('pagehide', () => {
+                fetch('https://stale-after-suspend.example.org/beacon').catch(() => {});
+            });
+        });
+
+        let releaseNav;
+        const navHeld = new Promise((resolve) => {
+            releaseNav = resolve;
+        });
+        await context.route('http://127.0.0.1:8123/?slow=1', async (route) => {
+            await navHeld;
+            await route.continue();
+        });
+
+        const navPromise = testbench.goto('http://127.0.0.1:8123/?slow=1');
+
+        await testbench.waitForTimeout(10500);
+        const cdp = await context.newCDPSession(testbench);
+        await cdp.send('ServiceWorker.enable');
+        await cdp.send('ServiceWorker.stopAllWorkers');
+
+        releaseNav();
+        await navPromise;
+        await waitForPanelIdle(report);
+
+        await expect(report.locator('table#sources tbody tr th[title="https://*.example.org"]')).toHaveCount(0);
+    });
+
     test('8. Back/Forward Cache (bfcache) restoration preserves documentId and reports fresh violations after goBack()', async ({
         serviceWorker,
         testbench,

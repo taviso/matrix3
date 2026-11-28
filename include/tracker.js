@@ -41,6 +41,7 @@ class Tab {
         // Chrome's SessionStorageManager::OnExtensionUnloaded clears session
         // storage on extension update or reload, so no legacy format migration is needed.
         this.documents = new Map(Object.entries(data.documents ?? {}));
+        this.stale = new Set(data.stale ?? []);
         return this;
     }
 
@@ -58,6 +59,7 @@ class Tab {
                 ])
             ),
             documents: Object.fromEntries(this.documents),
+            stale: Array.from(this.stale),
         };
     }
 }
