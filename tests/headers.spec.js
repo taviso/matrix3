@@ -1287,4 +1287,167 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
             )
             .toMatch(/frame-src[^;]*https:\/\/example\.com/);
     });
+
+    test('16. a subframe committing during an aborted top-level 204 navigation does not lose the page documents', async ({
+        context,
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=a');
+
+        await testbench.evaluate(async () => {
+            const form = document.createElement('form');
+            form.method = 'post';
+            form.action = '/slow-204';
+            form.innerHTML = '<button id="send" type="submit">Send</button>';
+            document.body.prepend(form);
+
+            await new Promise((resolve) => {
+                const sandboxed = document.createElement('iframe');
+                sandboxed.sandbox = 'allow-scripts';
+                sandboxed.srcdoc =
+                    '<!doctype html><script>addEventListener("message", (e) => { new Image().src = e.data; });</script>';
+                sandboxed.onload = resolve;
+                document.body.appendChild(sandboxed);
+            });
+        });
+
+        const report = await openPanel('report');
+        const kAd = 'http://127.0.0.1:8123/frame.html?ad=2';
+        const kSubmit = 'http://127.0.0.1:8123/slow-204';
+        let markSubmitStarted;
+        const submitStarted = new Promise((r) => (markSubmitStarted = r));
+        let markAdFulfilled;
+        const adFulfilled = new Promise((r) => (markAdFulfilled = r));
+
+        await context.route(kAd, async (route) => {
+            await submitStarted;
+            await route.continue();
+            markAdFulfilled();
+        });
+        await context.route(kSubmit, async (route) => {
+            markSubmitStarted();
+            await adFulfilled;
+            await new Promise((r) => setTimeout(r, 150));
+            await route.fulfill({ status: 204 });
+        });
+
+        try {
+            await testbench.evaluate((src) => {
+                const ad = document.createElement('iframe');
+                ad.src = src;
+                document.body.appendChild(ad);
+            }, kAd);
+
+            const responded = testbench.waitForResponse((r) => r.url() === kSubmit);
+            await testbench.locator('#send').click();
+            await responded;
+            await testbench.waitForTimeout(200);
+
+            await testbench.evaluate(() =>
+                document.querySelector('iframe[sandbox]').contentWindow.postMessage('http://after.example.net/pixel.png', '*')
+            );
+            await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(/violation/);
+        } finally {
+            await context.unroute(kSubmit);
+            await context.unroute(kAd);
+        }
+    });
+
+    test('17. pressing Stop on a committed cross-origin page or hitting a network error page does not leave the previous origin attributed to the tab', async ({
+        context,
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.reload();
+        const report = await openPanel('report');
+        await getSourceCheckbox(report, "'self'", 'worker-src').check();
+        await testbench.reload();
+        await testbench.locator('#sw-reg-btn').click();
+        await expect(testbench.locator('#badge-sw')).toHaveText(/^(Registered|Controlling Page)$/);
+        await testbench.reload();
+        await expect(testbench.locator('#badge-sw')).toHaveText('Controlling Page');
+        await report.close();
+
+        const kHang = 'https://hang.example.com/**';
+        const kUnresolvable = 'https://unresolvable.example.org/';
+        let release;
+        const held = new Promise((r) => (release = r));
+        await context.route(kHang, async (route) => {
+            await held;
+            await route.fulfill({ status: 200, body: '' });
+        });
+        await context.route(kUnresolvable, (route) => route.abort('namenotresolved'));
+
+        const getBadges = () =>
+            serviceWorker.evaluate(async () => {
+                const tabs = await chrome.tabs.query({});
+                return Object.fromEntries(
+                    await Promise.all(
+                        tabs.map(async (t) => [new URL(t.url).hostname, await chrome.action.getBadgeText({ tabId: t.id })])
+                    )
+                );
+            });
+
+        let secondTab;
+        try {
+            // 1. Navigate Tab 1 cross-origin to localhost, hang on an image, and press Stop.
+            await testbench.goto('http://localhost:8123/frame.html?page=b', { waitUntil: 'commit' });
+            await testbench.evaluate(() => {
+                document.body.appendChild(new Image()).src = 'https://hang.example.com/slow.png';
+            });
+            const cdp = await context.newCDPSession(testbench);
+            await cdp.send('Page.stopLoading');
+            await testbench.waitForTimeout(300);
+
+            // Trigger a 127.0.0.1 Service Worker violation in Tab 2; it must not badge Tab 1 (now on localhost).
+            secondTab = await context.newPage();
+            await secondTab.goto('http://127.0.0.1:8123/');
+            await expect(secondTab.locator('#badge-sw')).toHaveText('Controlling Page');
+            await secondTab.locator('#ws-sw-btn').click();
+            await expect(secondTab.locator('#badge-ws')).toContainText('Blocked');
+
+            const badgesAfterStop = await getBadges();
+            expect(badgesAfterStop['127.0.0.1']).toBe('!');
+            expect(badgesAfterStop['localhost']).toBe('');
+
+            // 2. Return Tab 1 to 127.0.0.1, then navigate to a DNS-error page (which commits an error page
+            //    and fires onErrorOccurred without onCommitted); a new SW violation must not badge the error tab.
+            await testbench.goto('http://127.0.0.1:8123/frame.html?page=a');
+            await testbench.evaluate((href) => {
+                location.href = href;
+            }, kUnresolvable);
+            await expect
+                .poll(async () => (await getBadges())['unresolvable.example.org'])
+                .toBeDefined();
+            await secondTab.evaluate(async () => {
+                for (const reg of await navigator.serviceWorker.getRegistrations()) await reg.unregister();
+            });
+            await secondTab.reload();
+            await secondTab.locator('#sw-reg-btn').click();
+            await expect(secondTab.locator('#badge-sw')).toHaveText(/^(Registered|Controlling Page)$/);
+            await secondTab.reload();
+            await secondTab.locator('#ws-sw-btn').click();
+            await expect(secondTab.locator('#badge-ws')).toContainText('Blocked');
+
+            const badgesAfterErrorPage = await getBadges();
+            expect(badgesAfterErrorPage['127.0.0.1']).toBe('!');
+            expect(badgesAfterErrorPage['unresolvable.example.org']).toBe('');
+        } finally {
+            release();
+            await context.unroute(kHang);
+            await context.unroute(kUnresolvable);
+            if (secondTab) {
+                await secondTab.evaluate(async () => {
+                    for (const reg of await navigator.serviceWorker.getRegistrations()) await reg.unregister();
+                });
+                await secondTab.close();
+            }
+            await testbench.bringToFront();
+        }
+    });
 });

@@ -219,7 +219,8 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
 });
 chrome.webNavigation.onErrorOccurred.addListener((details) => {
     console.debug("service", "onerroroccurred", details.tabId, details);
-    if (details.frameId !== 0)
+    // An all-zero documentId means the navigation aborted before committing a new document.
+    if (details.frameId !== 0 || parseInt(details.documentId, 16))
         return;
 
     tracker.abortNavigation(details.tabId);
