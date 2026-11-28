@@ -9,6 +9,7 @@ import html
 import http.server
 import json
 import os
+import signal
 import socket
 import sys
 import threading
@@ -163,6 +164,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def end_headers(self):
+        if signal.alarm(0):
+            signal.alarm(60)
         qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         custom = self._parse_query_headers(qs)
         for name, val in custom:
@@ -204,6 +207,7 @@ def main():
             for fd in (0, 1, 2):
                 os.dup2(devnull, fd)
             os.close(devnull)
+            signal.alarm(60)
         else:
             print(f'CSP testbench at http://127.0.0.1:{actual}/ and http://[::1]:{actual}/', flush=True)
         try:
