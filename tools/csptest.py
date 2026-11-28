@@ -164,10 +164,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
-        for name, val in self._parse_query_headers(qs):
+        custom = self._parse_query_headers(qs)
+        for name, val in custom:
             self.send_header(name, val)
-        self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
-        self.send_header('Expires', '0')
+        if not any(name.lower() == 'cache-control' for name, _ in custom):
+            self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+            self.send_header('Expires', '0')
         super().end_headers()
 
 class DualStackServer(http.server.ThreadingHTTPServer):

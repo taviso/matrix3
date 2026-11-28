@@ -156,6 +156,7 @@ export const test = base.extend({
 
         const context = await chromium.launchPersistentContext('', {
             channel: 'chromium',
+            ignoreDefaultArgs: ['--disable-back-forward-cache'],
             args: [
                 `--disable-extensions-except=${extDir}`,
                 `--load-extension=${extDir}`,

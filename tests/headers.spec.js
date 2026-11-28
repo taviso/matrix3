@@ -900,4 +900,51 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
 
         await expect(report.locator('table#sources tbody tr th[title="https://*.example.org"]')).toHaveCount(0);
     });
+
+    test('8. Back/Forward Cache (bfcache) restoration preserves documentId and reports fresh violations after goBack()', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=a&hdr=Cache-Control&value=no-cache');
+
+        const getDocId = () =>
+            serviceWorker.evaluate(async () => {
+                const [tab] = await chrome.tabs.query({ active: true });
+                const frame = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+                return frame.documentId;
+            });
+
+        await testbench.evaluate(() => {
+            window.addEventListener('pageshow', (e) => {
+                document.body.dataset.restored = String(e.persisted);
+            });
+            const a = document.createElement('a');
+            a.id = 'go-b';
+            a.href = '/frame.html?page=b';
+            a.textContent = 'Go to page B';
+            document.body.appendChild(a);
+        });
+
+        const originalDocId = await getDocId();
+        const report = await openPanel('report');
+
+        await testbench.evaluate(() => {
+            document.body.appendChild(new Image()).src = 'http://before.example.com/pixel.png';
+        });
+        await expect(await getSourceCheckbox(report, 'http://*.example.com', 'img-src').locator()).toHaveClass(/violation/);
+
+        await testbench.locator('#go-b').click();
+        await expect(testbench).toHaveURL(/page=b/);
+
+        await testbench.goBack({ waitUntil: 'commit' });
+        await expect(testbench.locator('body')).toHaveAttribute('data-restored', 'true');
+        expect(await getDocId()).toBe(originalDocId);
+
+        await testbench.evaluate(() => {
+            document.body.appendChild(new Image()).src = 'http://after.example.net/pixel.png';
+        });
+        await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(/violation/);
+    });
 });
