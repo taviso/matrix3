@@ -1168,4 +1168,38 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
         await loadImageInSandboxedFrame('http://after.example.net/pixel.png');
         await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(/violation/);
     });
+
+    test('13. Report panel honours checkbox and #serversources edits while the page loads subframes', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 0);
+        const keep = 'https://keep.example.com';
+        const drop = 'https://drop.example.org';
+        await testbench.goto(`http://127.0.0.1:8123/?csp=${encodeURIComponent(`img-src 'self' ${keep} ${drop}`)}`);
+
+        // Open Server Suggested Policy and untick one source so #serversources is marked dirty.
+        const report = await openPanel('report');
+        await report.locator('#serverpolicy summary').click();
+        await getSourceCheckbox(report, drop, 'img-src', 'table#serversources').uncheck();
+        await expect(report.locator('table#serversources')).toHaveAttribute('data-dirty', 'true');
+
+        // Spawn 10 subframes while clicking a checkbox in #sources directly (without retry helper).
+        const selfScript = await getSourceCheckbox(report, "'self'", 'script-src').locator();
+        await testbench.locator('#many-frames-btn').click();
+        await selfScript.click();
+        await expect(testbench.locator('#badge-special')).toHaveText('10 Frames Created');
+        await expect(report.locator('#frames button[data-value="fake10.localhost"]')).toBeVisible();
+        await waitForPanelIdle(report);
+        await expect(selfScript).toBeChecked();
+
+        // Merging the server policy must preserve both the #sources edit and the unticked #serversources row.
+        await report.locator('button#merge').click();
+        await waitForPanelIdle(report);
+
+        await expect(selfScript).toBeChecked();
+        await expect(await getSourceCheckbox(report, keep, 'img-src').locator()).toBeChecked();
+        await expect(report.locator(`table#sources tbody tr th[title="${drop}"]`)).toHaveCount(0);
+    });
 });

@@ -727,6 +727,12 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     if (details.tabId !== tab?.id)
         return;
 
+    // Subframe commits only update the origin tab list; don't reset the active table.
+    if (details.frameId !== 0) {
+        utils.callWithLock("report", () => populateOriginList(userOrigin, tab));
+        return;
+    }
+
     updateReport();
 });
 
