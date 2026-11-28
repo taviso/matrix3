@@ -19,7 +19,7 @@ class Tab {
     server = Object.create(null);
     policy = Object.create(null);
     documents = new Map();
-    stale = new Set();
+    stale = new Map();
     redirects = new Map();
 
     // Chrome will suspend our service worker when idle, and we'll lose any
@@ -41,7 +41,7 @@ class Tab {
         // Chrome's SessionStorageManager::OnExtensionUnloaded clears session
         // storage on extension update or reload, so no legacy format migration is needed.
         this.documents = new Map(Object.entries(data.documents ?? {}));
-        this.stale = new Set(data.stale ?? []);
+        this.stale = new Map(Object.entries(data.stale ?? {}));
         return this;
     }
 
@@ -59,7 +59,7 @@ class Tab {
                 ])
             ),
             documents: Object.fromEntries(this.documents),
-            stale: Array.from(this.stale),
+            stale: Object.fromEntries(this.stale),
         };
     }
 }
@@ -245,7 +245,7 @@ export default class ViolationTracker {
         tab.policy = Object.create(null);
         // Remember old documentIds so late unload reports are dropped after reload.
         if (tab.documents.size)
-            tab.stale = new Set(tab.documents.keys());
+            tab.stale = new Map(tab.documents);
         tab.documents.clear();
         tab.redirects.clear();
         this.#saveState();
@@ -253,7 +253,11 @@ export default class ViolationTracker {
 
     async abortNavigation(tabId) {
         await this.#state;
-        this.#tabs.get(tabId)?.stale.clear();
+        let tab = this.#tabs.get(tabId);
+        if (!tab)
+            return;
+        tab.documents = new Map(tab.stale);
+        tab.stale.clear();
         this.#saveState();
     }
 
