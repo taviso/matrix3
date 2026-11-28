@@ -111,15 +111,19 @@ document.body.addEventListener('click', async (e) => {
 
 // The server policy buttons.
 document.getElementById('accept').addEventListener("click", () => {
+    let host = originList.value;
     utils.callWithLock("report", async () => {
+        if (host !== originList.value)
+            return;
         utils.setCheckboxes(directivesTable.querySelectorAll("td input[type=checkbox]"), false);
         resetSandboxDirectives();
-        await applyServerPolicy();
+        await applyServerPolicy(host);
     });
 });
 
 document.getElementById('merge').addEventListener("click", () => {
-    utils.callWithLock("report", applyServerPolicy);
+    let host = originList.value;
+    utils.callWithLock("report", () => applyServerPolicy(host));
 });
 
 function applyServerSources() {
@@ -156,10 +160,12 @@ function applyServerSources() {
     utils.sortTable(directivesTable, compareSourceRows);
 }
 
-async function applyServerPolicy() {
+async function applyServerPolicy(host) {
+    if (host !== originList.value)
+        return;
     applyServerSources();
     applyServerSandbox();
-    await saveCurrentRules(originList.value);
+    await saveCurrentRules(host);
 }
 
 function enableSandbox(features) {
@@ -179,11 +185,11 @@ function applyServerSandbox() {
 }
 
 // Apply the selected group's sources and checked directives to the table.
-async function applyTrustGroup() {
+async function applyTrustGroup(host) {
     let name = document.getElementById('trustgroup').value;
     let group;
 
-    if (!name)
+    if (!name || host !== originList.value)
         return;
 
     group = groups?.[name] ?? {};
@@ -205,11 +211,12 @@ async function applyTrustGroup() {
     }
 
     utils.sortTable(directivesTable, compareSourceRows);
-    await saveCurrentRules(originList.value);
+    await saveCurrentRules(host);
 }
 
 document.getElementById('applygroup').addEventListener("click", () => {
-    utils.callWithLock("report", applyTrustGroup);
+    let host = originList.value;
+    utils.callWithLock("report", () => applyTrustGroup(host));
 });
 
 originList.addEventListener("click", (e) => {

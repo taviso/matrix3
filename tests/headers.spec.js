@@ -991,4 +991,55 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
             )
             .toBe(true);
     });
+
+    test('10. Accept (#accept) applies only to the site shown when clicked', async ({
+        testbench,
+        openPanel,
+        serviceWorker,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        const first = `http://127.0.0.1:8123/?csp=${encodeURIComponent("img-src 'self'")}`;
+        const second = `http://localhost:8123/?csp=${encodeURIComponent('img-src https://assets.example.net')}`;
+        await testbench.goto(first);
+        const report = await openPanel('report');
+        await report.locator('#serverpolicy summary').click();
+
+        const accept = report.locator('#accept');
+        await accept.evaluate((button) => {
+            button.addEventListener('click', () => {
+                button.dataset.clickedHost = document.querySelector('#frames button.active')?.dataset.value;
+            });
+        });
+
+        let clicksOnFirstSite = 0;
+        for (let attempt = 0; attempt < 20; attempt++) {
+            if (attempt) await testbench.goto(first);
+            await expect(report.locator('#frames button.active')).toHaveAttribute('data-value', '127.0.0.1');
+            await accept.evaluate((button) => delete button.dataset.clickedHost);
+            const bounds = await accept.boundingBox();
+            expect(bounds).toBeTruthy();
+
+            // Click where Accept was displayed, without waiting for the panel to refresh.
+            await testbench.goto(second, { waitUntil: 'commit' });
+            await report.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+            await waitForPanelIdle(report);
+
+            const clickedHost = await accept.getAttribute('data-clicked-host');
+            const secondSiteRules = await serviceWorker.evaluate(async () =>
+                (await chrome.declarativeNetRequest.getSessionRules())
+                    .filter((rule) => rule.condition.urlFilter === '||localhost^')
+                    .map((rule) => rule.id)
+            );
+            if (clickedHost === '127.0.0.1') {
+                clicksOnFirstSite++;
+                expect(secondSiteRules, 'Accept saved a rule for the site navigated to').toEqual([]);
+            } else if (secondSiteRules.length) {
+                await serviceWorker.evaluate(
+                    (removeRuleIds) => chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds }),
+                    secondSiteRules
+                );
+            }
+        }
+        expect(clicksOnFirstSite).toBeGreaterThan(0);
+    });
 });
