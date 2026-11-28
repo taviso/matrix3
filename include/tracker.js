@@ -19,6 +19,7 @@ class Tab {
     server = Object.create(null);
     policy = Object.create(null);
     documents = new Map();
+    stale = new Set();
     redirects = new Map();
 
     // Chrome will suspend our service worker when idle, and we'll lose any
@@ -238,6 +239,8 @@ export default class ViolationTracker {
         }
 
         tab.policy = Object.create(null);
+        // Remember old documentIds so late unload reports are dropped after reload.
+        tab.stale = new Set(tab.documents.keys());
         tab.documents.clear();
         tab.redirects.clear();
         this.#saveState();
@@ -290,9 +293,10 @@ export default class ViolationTracker {
         this.#saveState();
     }
 
+    // Reject stale documentIds from the previous page while allowing new documents before onCommitted.
     async hasDocument(tabId, documentId) {
         await this.#state;
-        return this.#tabs.get(tabId)?.documents.has(documentId) ?? false;
+        return !this.#tabs.get(tabId)?.stale.has(documentId);
     }
 
     // Return the ids of all tabs that have a committed document on origin.

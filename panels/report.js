@@ -111,12 +111,16 @@ document.body.addEventListener('click', async (e) => {
 
 // The server policy buttons.
 document.getElementById('accept').addEventListener("click", () => {
-    utils.setCheckboxes(directivesTable.querySelectorAll("td input[type=checkbox]"), false);
-    resetSandboxDirectives();
-    applyServerPolicy();
+    utils.callWithLock("report", () => {
+        utils.setCheckboxes(directivesTable.querySelectorAll("td input[type=checkbox]"), false);
+        resetSandboxDirectives();
+        applyServerPolicy();
+    });
 });
 
-document.getElementById('merge').addEventListener("click", applyServerPolicy);
+document.getElementById('merge').addEventListener("click", () => {
+    utils.callWithLock("report", applyServerPolicy);
+});
 
 function applyServerSources() {
     let srcs = utils.getTableRowProps(serverTable, "textContent");
@@ -204,7 +208,9 @@ function applyTrustGroup() {
     setCurrentRules(originList.value);
 }
 
-document.getElementById('applygroup').addEventListener("click", applyTrustGroup);
+document.getElementById('applygroup').addEventListener("click", () => {
+    utils.callWithLock("report", applyTrustGroup);
+});
 
 originList.addEventListener("click", (e) => {
     let btn = e.target.closest("button");
