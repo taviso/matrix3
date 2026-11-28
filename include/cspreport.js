@@ -4,6 +4,7 @@ import Policy from '/include/policy.js'
 export default class CspReport {
     initiator;
     documentId;
+    parentDocumentId;
     report;
     blockeduri;
 
@@ -47,6 +48,7 @@ export default class CspReport {
         // Convert page into a URL object.
         this.initiator = this.#decodeReportUri(details.initiator);
         this.documentId = details.documentId;
+        this.parentDocumentId = details.parentDocumentId;
 
         // This might also be a URI, or might be a keyword like "inline".
         this.blockeduri = this.#decodeReportUri(this.report["blocked-uri"]);

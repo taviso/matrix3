@@ -137,6 +137,8 @@ export default class ViolationTracker {
             docUrl = report.initiator;
         if (!docUrl?.hostname)
             docUrl = URL.parse(tab.documents.get(report.documentId));
+        if (!docUrl?.hostname)
+            docUrl = URL.parse(tab.documents.get(report.parentDocumentId));
 
         if (!blockedUrl || !docUrl?.hostname)
             return false;

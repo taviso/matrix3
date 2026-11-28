@@ -1122,4 +1122,50 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
             /violation/
         );
     });
+
+    test('12. bfcache restoration keeps attributing violations from opaque-origin (sandboxed srcdoc) subframes', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=a&hdr=Cache-Control&value=no-cache');
+
+        // A sandboxed srcdoc frame has document-uri "about" and initiator "null", so its
+        // reports can only be attributed via tab.documents.
+        await testbench.evaluate(async () => {
+            window.addEventListener('pageshow', (e) => {
+                document.body.dataset.restored = String(e.persisted);
+            });
+            const a = document.createElement('a');
+            a.id = 'go-b';
+            a.href = '/frame.html?page=b';
+            a.textContent = 'Go to page B';
+            document.body.appendChild(a);
+            await new Promise((resolve) => {
+                const ifr = document.createElement('iframe');
+                ifr.sandbox = 'allow-scripts';
+                ifr.srcdoc =
+                    '<!doctype html><script>addEventListener("message", (e) => { new Image().src = e.data; });</script>';
+                ifr.onload = resolve;
+                document.body.appendChild(ifr);
+            });
+        });
+
+        const loadImageInSandboxedFrame = (url) =>
+            testbench.evaluate((src) => document.querySelector('iframe[sandbox]').contentWindow.postMessage(src, '*'), url);
+
+        const report = await openPanel('report');
+
+        await loadImageInSandboxedFrame('http://before.example.com/pixel.png');
+        await expect(await getSourceCheckbox(report, 'http://*.example.com', 'img-src').locator()).toHaveClass(/violation/);
+
+        await testbench.locator('#go-b').click();
+        await expect(testbench).toHaveURL(/page=b/);
+        await testbench.goBack({ waitUntil: 'commit' });
+        await expect(testbench.locator('body')).toHaveAttribute('data-restored', 'true');
+
+        await loadImageInSandboxedFrame('http://after.example.net/pixel.png');
+        await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(/violation/);
+    });
 });
