@@ -1202,4 +1202,89 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
         await expect(await getSourceCheckbox(report, keep, 'img-src').locator()).toBeChecked();
         await expect(report.locator(`table#sources tbody tr th[title="${drop}"]`)).toHaveCount(0);
     });
+
+    test('14. pressing Stop on a committed-but-still-loading page keeps its sandboxed subframe attributed', async ({
+        context,
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=a');
+        const report = await openPanel('report');
+
+        let release;
+        const held = new Promise((r) => (release = r));
+        await context.route('https://hang.example.com/**', async (route) => {
+            await held;
+            await route.fulfill({ status: 200, body: '' });
+        });
+        try {
+            await testbench.goto('http://127.0.0.1:8123/frame.html?page=b', { waitUntil: 'commit' });
+            await testbench.evaluate(async () => {
+                document.body.appendChild(new Image()).src = 'https://hang.example.com/slow.png';
+                await new Promise((resolve) => {
+                    const ifr = document.createElement('iframe');
+                    ifr.sandbox = 'allow-scripts';
+                    ifr.srcdoc =
+                        '<!doctype html><script>addEventListener("message", (e) => { new Image().src = e.data; });</script>';
+                    ifr.onload = resolve;
+                    document.body.appendChild(ifr);
+                });
+            });
+            expect(await testbench.evaluate(() => document.readyState)).not.toBe('complete');
+
+            const cdp = await context.newCDPSession(testbench);
+            await cdp.send('Page.stopLoading');
+            await testbench.waitForTimeout(500);
+            expect(testbench.url()).toContain('page=b');
+
+            await testbench.evaluate(() =>
+                document.querySelector('iframe[sandbox]').contentWindow.postMessage('http://after-stop.example.net/x.png', '*')
+            );
+            await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(/violation/);
+        } finally {
+            release();
+            await context.unroute('https://hang.example.com/**');
+        }
+    });
+
+    test('15. a checkbox edit after the selected frame origin disappears is saved for the host whose table is shown', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.reload();
+        const report = await openPanel('report');
+        await getSourceCheckbox(report, "'self'", 'frame-src').check();
+        await getSourceCheckbox(report, 'https://example.com', 'frame-src').check();
+        await testbench.reload();
+
+        await report.locator('#frames button[data-value="example.com"]').click();
+        await waitForPanelIdle(report);
+        await expect(report.locator('#frames button[data-value="example.com"]')).toHaveClass(/active/);
+
+        await testbench.evaluate(() => {
+            document.querySelector('iframe[src="https://example.com"]').src = 'about:blank';
+        });
+        await expect(report.locator('#frames button[data-value="example.com"]')).toHaveCount(0);
+        await waitForPanelIdle(report);
+
+        await expect(report.locator('#frames button[data-value="127.0.0.1"]')).toHaveClass(/active/);
+        await (await getSourceCheckbox(report, "'self'", 'img-src').locator()).click();
+        await waitForPanelIdle(report);
+
+        await expect
+            .poll(() =>
+                serviceWorker.evaluate(async () =>
+                    (await chrome.declarativeNetRequest.getSessionRules())
+                        .filter((r) => r.condition.urlFilter === '||127.0.0.1^')
+                        .flatMap((r) => r.action.responseHeaders ?? [])
+                        .map((h) => h.value)
+                        .join('\n')
+                )
+            )
+            .toMatch(/frame-src[^;]*https:\/\/example\.com/);
+    });
 });

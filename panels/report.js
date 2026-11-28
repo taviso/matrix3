@@ -707,11 +707,15 @@ function populateTrustGroups() {
         select.value = prev;
 }
 
-function updateReport() {
+function updateReport(resetTable = true) {
     return utils.callWithLock("report", async () => {
         let tab = await sidepanel.getActiveTab();
+        let prev = originList.value;
         await populateOriginList(userOrigin, tab);
-        await refreshTable(originList.value, tab);
+        // Subframe loads pass resetTable=false so we don't wipe in-progress
+        // table edits, unless the origin being edited disappeared from the page.
+        if (resetTable || originList.value !== prev)
+            await refreshTable(originList.value, tab);
         populateTrustGroups();
         updateOriginScopeState();
 
@@ -727,13 +731,7 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     if (details.tabId !== tab?.id)
         return;
 
-    // Subframe commits only update the origin tab list; don't reset the active table.
-    if (details.frameId !== 0) {
-        utils.callWithLock("report", () => populateOriginList(userOrigin, tab));
-        return;
-    }
-
-    updateReport();
+    updateReport(details.frameId === 0);
 });
 
 chrome.tabs.onActivated.addListener((activeInfo) => {

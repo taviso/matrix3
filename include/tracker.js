@@ -256,7 +256,8 @@ export default class ViolationTracker {
         let tab = this.#tabs.get(tabId);
         if (!tab)
             return;
-        tab.documents = new Map(tab.stale);
+        if (!tab.documents.size)
+            tab.documents = new Map(tab.stale);
         tab.stale.clear();
         this.#saveState();
     }
