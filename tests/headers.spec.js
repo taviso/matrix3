@@ -1087,4 +1087,39 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
         }
         expect(clicksOnFirstSite).toBeGreaterThan(0);
     });
+
+    test('11. submitting a form that returns 204 No Content keeps reporting violations from the page still shown', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/reset');
+        await testbench.evaluate(() => {
+            // POST /report on the testbench answers 204, so this submit starts a top-frame
+            // navigation (webNavigation.onBeforeNavigate) that never commits.
+            const form = document.createElement('form');
+            form.method = 'post';
+            form.action = '/report';
+            form.innerHTML = '<button id="no-content-submit" type="submit">Send feedback</button>';
+            document.body.prepend(form);
+            window.__stillHere = true;
+        });
+
+        const report = await openPanel('report');
+        await expect.poll(async () => Object.keys(await getReportedViolations(report)).length).toBeGreaterThan(0);
+
+        const responded = testbench.waitForResponse((r) => r.url().endsWith('/report') && r.status() === 204);
+        await testbench.locator('#no-content-submit').click();
+        await responded;
+        await testbench.waitForTimeout(500);
+        expect(testbench.url()).toMatch(/127\.0\.0\.1:8123\/$/);
+        expect(await testbench.evaluate(() => window.__stillHere), 'the page should still be the same document').toBe(true);
+
+        // The user keeps using the same page; its next violation must still be reported.
+        await testbench.locator('#ws-page-btn').click();
+        await expect(await getSourceCheckbox(report, 'wss://*.websocket.org', 'connect-src').locator()).toHaveClass(
+            /violation/
+        );
+    });
 });

@@ -249,6 +249,12 @@ export default class ViolationTracker {
         this.#saveState();
     }
 
+    async abortNavigation(tabId) {
+        await this.#state;
+        this.#tabs.get(tabId)?.stale.clear();
+        this.#saveState();
+    }
+
     async addRedirect(tabId, fromUrl, toUrl) {
         await this.#state;
         let from = URL.parse(fromUrl);

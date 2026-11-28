@@ -217,6 +217,13 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
     tracker.resetViolations(details.tabId);
     clearBadge(details.tabId);
 });
+chrome.webNavigation.onErrorOccurred.addListener((details) => {
+    console.debug("service", "onerroroccurred", details.tabId, details);
+    if (details.frameId !== 0)
+        return;
+
+    tracker.abortNavigation(details.tabId);
+});
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
     console.debug("service", "onremoved", tabId, removeInfo);
     tracker.resetTab(tabId);
