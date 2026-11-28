@@ -947,4 +947,48 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
         });
         await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(/violation/);
     });
+
+    test('9. Accept (#accept) saves the server policy while subframes are concurrently committing', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        const source = 'https://assets.example.com';
+        await testbench.goto(
+            `http://127.0.0.1:8123/?csp=${encodeURIComponent(`img-src 'self' ${source}`)}`
+        );
+
+        const report = await openPanel('report');
+        await report.locator('#serverpolicy summary').click();
+        await expect(report.locator('button#accept')).toBeVisible();
+
+        // Spawn 12 staggered iframes so webNavigation.onCommitted repeatedly queues updateReport()
+        await testbench.evaluate(() => {
+            for (let i = 0; i < 12; i++) {
+                setTimeout(() => {
+                    const frame = document.createElement('iframe');
+                    frame.src = `/frame.html?i=${i}`;
+                    document.body.appendChild(frame);
+                }, 15 * i);
+            }
+        });
+
+        await testbench.locator('iframe').first().waitFor({ state: 'attached' });
+        await report.locator('button#accept').click();
+
+        await expect
+            .poll(
+                async () => {
+                    return await serviceWorker.evaluate(async (src) => {
+                        const rules = await chrome.declarativeNetRequest.getSessionRules();
+                        return rules.some((r) =>
+                            (r.action.responseHeaders ?? []).some((h) => h.value?.includes(src))
+                        );
+                    }, source);
+                },
+                { timeout: 2000 }
+            )
+            .toBe(true);
+    });
 });

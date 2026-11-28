@@ -111,10 +111,10 @@ document.body.addEventListener('click', async (e) => {
 
 // The server policy buttons.
 document.getElementById('accept').addEventListener("click", () => {
-    utils.callWithLock("report", () => {
+    utils.callWithLock("report", async () => {
         utils.setCheckboxes(directivesTable.querySelectorAll("td input[type=checkbox]"), false);
         resetSandboxDirectives();
-        applyServerPolicy();
+        await applyServerPolicy();
     });
 });
 
@@ -156,10 +156,10 @@ function applyServerSources() {
     utils.sortTable(directivesTable, compareSourceRows);
 }
 
-function applyServerPolicy() {
+async function applyServerPolicy() {
     applyServerSources();
     applyServerSandbox();
-    setCurrentRules(originList.value);
+    await saveCurrentRules(originList.value);
 }
 
 function enableSandbox(features) {
@@ -179,7 +179,7 @@ function applyServerSandbox() {
 }
 
 // Apply the selected group's sources and checked directives to the table.
-function applyTrustGroup() {
+async function applyTrustGroup() {
     let name = document.getElementById('trustgroup').value;
     let group;
 
@@ -205,7 +205,7 @@ function applyTrustGroup() {
     }
 
     utils.sortTable(directivesTable, compareSourceRows);
-    setCurrentRules(originList.value);
+    await saveCurrentRules(originList.value);
 }
 
 document.getElementById('applygroup').addEventListener("click", () => {
@@ -449,51 +449,58 @@ function setCurrentViolations(data, container)
     }
 }
 
+async function saveCurrentRules(hostName)
+{
+    if (hostName !== originList.value)
+        return;
+
+    let tab = await sidepanel.getActiveTab();
+    let srcs = utils.getTableRowProps(directivesTable, "textContent");
+    let dirs = utils.getTableColProps(directivesTable, "id");
+    let policy = new Policy();
+
+    // Drop the row-title column id.
+    dirs.shift();
+
+    for (let dir of dirs) {
+        let activeSources = srcs.filter(src => getSourceCheckboxState(src, dir));
+
+        if (activeSources.length === 0)
+            continue;
+
+        if (activeSources.includes("'none'")) {
+            policy.directives[dir] = ["'none'"];
+            continue;
+        }
+
+        policy.directives[dir] ??= [];
+        for (let src of activeSources) {
+            if (!policy.directives[dir].includes(src)) {
+                policy.directives[dir].push(src);
+            }
+        }
+    }
+
+    // Sandbox policies.
+    let sbx = document.querySelector("input#sandbox-enabled");
+    let features = Array.from(document.querySelectorAll("td input.sandbox.allow:checked"), f => f.id);
+
+    if (sbx.checked)
+        policy.directives.sandbox = features;
+
+    await RulesManager.addSessionRule(hostName, policy);
+    await updateButtonStates(tab);
+}
+
 function setCurrentRules(hostName)
 {
     let row = directivesTable.tBodies[0].rows[0];
-    let tab = sidepanel.getActiveTab();
 
+    // Drop the edit if refreshTable() replaced tbody while waiting for the lock.
     return utils.callWithLock("report", async () => {
-        if (!row?.isConnected || hostName !== originList.value)
+        if (!row?.isConnected)
             return;
-
-        tab = await tab;
-        let srcs = utils.getTableRowProps(directivesTable, "textContent");
-        let dirs = utils.getTableColProps(directivesTable, "id");
-        let policy = new Policy();
-
-        // Drop the row-title column id.
-        dirs.shift();
-
-        for (let dir of dirs) {
-            let activeSources = srcs.filter(src => getSourceCheckboxState(src, dir));
-
-            if (activeSources.length === 0)
-                continue;
-
-            if (activeSources.includes("'none'")) {
-                policy.directives[dir] = ["'none'"];
-                continue;
-            }
-
-            policy.directives[dir] ??= [];
-            for (let src of activeSources) {
-                if (!policy.directives[dir].includes(src)) {
-                    policy.directives[dir].push(src);
-                }
-            }
-        }
-
-        // Sandbox policies.
-        let sbx = document.querySelector("input#sandbox-enabled");
-        let features = Array.from(document.querySelectorAll("td input.sandbox.allow:checked"), f => f.id);
-
-        if (sbx.checked)
-            policy.directives.sandbox = features;
-
-        await RulesManager.addSessionRule(hostName, policy);
-        await updateButtonStates(tab);
+        await saveCurrentRules(hostName);
     });
 }
 
