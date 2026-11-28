@@ -651,7 +651,13 @@ test.describe('Special Contexts, Redirects, Schemes, Subframes, & Resource Caps'
                 commaHost: await psl.getScopedDomain('testing.,default-src.com'),
                 rtlHost: await psl.getScopedDomain('ex\u202eample.com'),
                 leadingHyphen: await psl.getScopedDomain('-leading.com'),
+                interiorLeadingHyphen: await psl.getScopedDomain('foo.-example.com'),
+                tldLeadingHyphen: await psl.getScopedDomain('example.-com'),
                 trailingHyphen: await psl.getScopedDomain('trailing-.com'),
+                interiorTrailingHyphen: await psl.getScopedDomain('foo-.example.com'),
+                leadingUnderscore: await psl.getScopedDomain('_dmarc.example.com'),
+                trailingUnderscoreLabel: await psl.getScopedDomain('spf_.example.com'),
+                trailingUnderscoreHost: psl.getHostname('spf_.example.com'),
                 emptyLabel: await psl.getScopedDomain('empty..label.com'),
             };
         });
@@ -668,7 +674,13 @@ test.describe('Special Contexts, Redirects, Schemes, Subframes, & Resource Caps'
             commaHost: null,
             rtlHost: null,
             leadingHyphen: null,
+            interiorLeadingHyphen: null,
+            tldLeadingHyphen: null,
             trailingHyphen: null,
+            interiorTrailingHyphen: null,
+            leadingUnderscore: 'example.com',
+            trailingUnderscoreLabel: 'example.com',
+            trailingUnderscoreHost: 'spf_.example.com',
             emptyLabel: null,
         });
     });

@@ -10,7 +10,9 @@ const kHostnameChars = new Set(
 
 function parseHost(host, options)
 {
-    if (typeof host !== "string" || !new Set(host).isSubsetOf(kHostnameChars))
+    if (typeof host !== "string" || host.startsWith("."))
+        return null;
+    if (!new Set(host).isSubsetOf(kHostnameChars))
         return null;
     let url = URL.parse(`http://${host}:80`);
     if (!url)

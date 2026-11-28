@@ -338,11 +338,13 @@ test.describe('Extension Panels: Navigation, Rules, Groups, Options, Help, & Abo
             return {
                 subExample: await psl.getScopedDomain('sub.example.com'),
                 githubIo: await psl.getScopedDomain('user.github.io'),
+                futurecmsWildcardSibling: await psl.getScopedDomain('ex.futurecms.at'),
             };
         });
         expect(scopedDefault).toEqual({
             subExample: 'example.com',
             githubIo: 'github.io',
+            futurecmsWildcardSibling: 'futurecms.at',
         });
 
         // Enable #privatedomains -> user.github.io becomes its own registrable domain
@@ -352,11 +354,15 @@ test.describe('Extension Panels: Navigation, Rules, Groups, Options, Help, & Abo
             return {
                 subUserGithubIo: await psl.getScopedDomain('sub.user.github.io'),
                 userGithubIo: await psl.getScopedDomain('user.github.io'),
+                futurecmsWildcardSibling: await psl.getScopedDomain('ex.futurecms.at'),
+                futurecmsDeepTenant: await psl.getScopedDomain('deep.app.sub.ex.futurecms.at'),
             };
         });
         expect(scopedPrivate).toEqual({
             subUserGithubIo: 'user.github.io',
             userGithubIo: 'user.github.io',
+            futurecmsWildcardSibling: 'ex.futurecms.at',
+            futurecmsDeepTenant: 'app.sub.ex.futurecms.at',
         });
 
         // Switch #defaultscope to 'host' -> sub.example.com stays 'sub.example.com'
