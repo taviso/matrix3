@@ -729,6 +729,9 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
 
     if (details.frameId !== 0) {
         utils.callWithLock("report", async () => {
+            tab = await sidepanel.getActiveTab();
+            if (details.tabId !== tab?.id)
+                return;
             let selected = originList.value;
             await populateOriginList(userOrigin, tab);
             if (originList.value !== selected) {

@@ -946,7 +946,7 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
         await expect(report.locator('table#sources tbody tr th[title="https://*.example.org"]')).toHaveCount(0);
     });
 
-    test('8. Back/Forward Cache (bfcache) restoration preserves documentId and reports fresh violations after goBack()', async ({
+    test('18. Back/Forward Cache (bfcache) restoration preserves documentId and reports fresh violations after goBack()', async ({
         serviceWorker,
         testbench,
         openPanel,
@@ -1449,5 +1449,214 @@ test.describe('Server CSP, Additive Intersection, Cookies, & Response Headers', 
             }
             await testbench.bringToFront();
         }
+    });
+
+    test('19. bfcache restoration after a network error page keeps reporting violations from the page and its subframes', async ({
+        context,
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=a&hdr=Cache-Control&value=no-cache');
+
+        await testbench.evaluate(async () => {
+            window.addEventListener('pageshow', (e) => {
+                document.body.dataset.restored = String(e.persisted);
+            });
+            await new Promise((resolve) => {
+                const ifr = document.createElement('iframe');
+                ifr.sandbox = 'allow-scripts';
+                ifr.srcdoc =
+                    '<!doctype html><script>addEventListener("message", (e) => { new Image().src = e.data; });</script>';
+                ifr.onload = resolve;
+                document.body.appendChild(ifr);
+            });
+        });
+
+        const kUnresolvable = 'https://unresolvable.example.org/';
+        await context.route(kUnresolvable, (route) => route.abort('namenotresolved'));
+
+        const report = await openPanel('report');
+        try {
+            await testbench.evaluate((href) => {
+                location.href = href;
+            }, kUnresolvable);
+            await expect
+                .poll(() =>
+                    serviceWorker.evaluate(async () => {
+                        const [tab] = await chrome.tabs.query({ active: true });
+                        return tab?.url;
+                    })
+                )
+                .toBe(kUnresolvable);
+
+            await testbench.goBack({ waitUntil: 'commit' });
+            await expect(testbench.locator('body')).toHaveAttribute('data-restored', 'true');
+
+            // Both top-level and bfcache-restored subframe violations must still be reported.
+            await testbench.evaluate(() => {
+                document.body.appendChild(new Image()).src = 'http://top-after-error.example.com/pixel.png';
+                document
+                    .querySelector('iframe[sandbox]')
+                    .contentWindow.postMessage('http://sub-after-error.example.net/pixel.png', '*');
+            });
+            await expect(await getSourceCheckbox(report, 'http://*.example.com', 'img-src').locator()).toHaveClass(
+                /violation/
+            );
+            await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(
+                /violation/
+            );
+        } finally {
+            await context.unroute(kUnresolvable);
+        }
+    });
+
+    test('20. a subframe committing on the previous tab during a tab switch does not overwrite the active tab report', async ({
+        context,
+        testbench,
+        openPanel,
+    }) => {
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=1');
+        const secondTab = await context.newPage();
+        try {
+            await secondTab.goto('http://localhost:8123/frame.html?page=2');
+            await testbench.bringToFront();
+
+            const report = await openPanel('report');
+            await expect(report.locator('#frames button.active')).toHaveAttribute('data-value', '127.0.0.1');
+
+            // Pause onCommitted's initial getActiveTab() after it resolves to Tab 1,
+            // so the tab switch to Tab 2 commits to the panel before onCommitted acquires
+            // the "report" lock.
+            await report.evaluate(() => {
+                const orig = chrome.tabs.query.bind(chrome.tabs);
+                window.__queryPaused = new Promise((resolve) => {
+                    window.__markQueryPaused = resolve;
+                });
+                const gate = new Promise((resolve) => {
+                    window.__releaseQuery = resolve;
+                });
+                chrome.tabs.query = async (...args) => {
+                    chrome.tabs.query = orig;
+                    const result = await orig(...args);
+                    window.__markQueryPaused();
+                    await gate;
+                    return result;
+                };
+            });
+
+            await testbench.evaluate(() => {
+                const ifr = document.createElement('iframe');
+                ifr.src = '/frame.html?sub=1';
+                document.body.appendChild(ifr);
+            });
+            await report.evaluate(() => window.__queryPaused);
+
+            await secondTab.bringToFront();
+            await expect(report.locator('#frames button.active')).toHaveAttribute('data-value', 'localhost');
+
+            await report.evaluate(() => window.__releaseQuery());
+            await waitForPanelIdle(report);
+
+            await expect(report.locator('#frames button.active')).toHaveAttribute('data-value', 'localhost');
+        } finally {
+            await secondTab.close();
+            await testbench.bringToFront();
+        }
+    });
+
+    test('21. clicking a file download (Content-Disposition: attachment) keeps reporting violations from the page and its opaque subframes', async ({
+        context,
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=a');
+
+        const kDownload = 'http://127.0.0.1:8123/download.txt';
+        await context.route(kDownload, (route) =>
+            route.fulfill({
+                status: 200,
+                headers: {
+                    'Content-Type': 'text/plain',
+                    'Content-Disposition': 'attachment; filename="test.txt"',
+                },
+                body: 'hello',
+            })
+        );
+
+        await testbench.evaluate(async (href) => {
+            window.__stillHere = true;
+            const a = document.createElement('a');
+            a.id = 'dl-link';
+            a.href = href;
+            a.textContent = 'Download';
+            document.body.prepend(a);
+            await new Promise((resolve) => {
+                const ifr = document.createElement('iframe');
+                ifr.sandbox = 'allow-scripts';
+                ifr.srcdoc =
+                    '<!doctype html><script>addEventListener("message", (e) => { new Image().src = e.data; });</script>';
+                ifr.onload = resolve;
+                document.body.appendChild(ifr);
+            });
+        }, kDownload);
+
+        const report = await openPanel('report');
+        try {
+            const [download] = await Promise.all([
+                testbench.waitForEvent('download'),
+                testbench.locator('#dl-link').click(),
+            ]);
+            await download.cancel().catch(() => {});
+            await testbench.waitForTimeout(200);
+            expect(await testbench.evaluate(() => window.__stillHere)).toBe(true);
+
+            await testbench.evaluate(() => {
+                document.body.appendChild(new Image()).src = 'http://top-after-dl.example.com/pixel.png';
+                document
+                    .querySelector('iframe[sandbox]')
+                    .contentWindow.postMessage('http://sub-after-dl.example.net/pixel.png', '*');
+            });
+            await expect(await getSourceCheckbox(report, 'http://*.example.com', 'img-src').locator()).toHaveClass(
+                /violation/
+            );
+            await expect(await getSourceCheckbox(report, 'http://*.example.net', 'img-src').locator()).toHaveClass(
+                /violation/
+            );
+        } finally {
+            await context.unroute(kDownload);
+        }
+    });
+
+    test('22. late pagehide CSP violation from a subframe on the previous page is dropped after top-level navigation', async ({
+        serviceWorker,
+        testbench,
+        openPanel,
+    }) => {
+        await setDefaultPolicy(serviceWorker, 1);
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=a');
+
+        await testbench.evaluate(async () => {
+            await new Promise((resolve) => {
+                const ifr = document.createElement('iframe');
+                ifr.src = '/frame.html?sub=1';
+                ifr.onload = () => {
+                    ifr.contentWindow.addEventListener('pagehide', () => {
+                        ifr.contentWindow.fetch('https://stale-sub-unload.example.org/beacon').catch(() => {});
+                    });
+                    resolve();
+                };
+                document.body.appendChild(ifr);
+            });
+        });
+
+        const report = await openPanel('report');
+        await testbench.goto('http://127.0.0.1:8123/frame.html?page=b');
+        await waitForPanelIdle(report);
+
+        await expect(report.locator('table#sources tbody tr th[title="https://*.example.org"]')).toHaveCount(0);
     });
 });

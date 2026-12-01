@@ -292,12 +292,19 @@ export default class ViolationTracker {
     // longer exist and attribute opaque-origin reports back to their owner.
     async addDocument(tabId, documentId, url, parentDocumentId) {
         await this.#state;
-        let docs = this.#getOrCreateTab(tabId).documents;
+        let tab = this.#getOrCreateTab(tabId);
+        let docs = tab.documents;
 
         if (docs.size >= kMaxDocuments) {
             console.debug("tracker", "document cap reached, dropping document", tabId, documentId, url);
             return;
         }
+
+        // A documentId already in stale means this page was restored from bfcache
+        // (e.g. navigating back from a network error page that never committed);
+        // clear stale so neither it nor its restored subframes are dropped.
+        if (tab.stale.has(documentId))
+            tab.stale.clear();
 
         // Local-scheme subframes (about:srcdoc, about:blank, data:) have an
         // opaque "null" origin, so inherit the parent document's origin.
