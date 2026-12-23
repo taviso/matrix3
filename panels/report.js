@@ -257,11 +257,15 @@ serverTable.addEventListener("change", (event) => {
     enforceNoneLeader(event.target);
     serverTable.dataset.dirty = "true";
 });
-sandboxTable.addEventListener("change", async (event) => {
+sandboxTable.addEventListener("change", (event) => {
     let host = originList.value;
-    if (event.target.id === "sandbox-enabled")
-        await fallbackToFirstParty();
-    setCurrentRules(host);
+    utils.callWithLock("report", async () => {
+        if (host !== originList.value)
+            return;
+        if (event.target.id === "sandbox-enabled")
+            await fallbackToFirstParty();
+        await saveCurrentRules(host);
+    });
 });
 
 function resetSandboxDirectives()
@@ -383,9 +387,9 @@ async function fallbackToFirstParty(container = directivesTable.tBodies[0]) {
     if (document.querySelector("input#sandbox-enabled").checked)
         return;
 
-    let boxes = Array.from(container.children, r => r.directives["default-src"]);
+    let isColumnChecked = dir => Array.from(container.children).some(r => r.directives[dir].checked);
 
-    if (boxes.some(b => b.checked))
+    if (isColumnChecked("default-src"))
         return;
 
     let policy = await RulesManager.getRulesetPolicy("firstparty");
@@ -393,8 +397,9 @@ async function fallbackToFirstParty(container = directivesTable.tBodies[0]) {
 
     for (let [directive, sources] of Object.entries(policy.directives)) {
         let dir = Policy.collapseDirective(directive);
-        if (columns.includes(dir))
-            sources.forEach(src => setSourceCheckboxState(Policy.importableSource(src), dir, true, undefined, container));
+        if (!columns.includes(dir) || isColumnChecked(dir))
+            continue;
+        sources.forEach(src => setSourceCheckboxState(Policy.importableSource(src), dir, true, undefined, container));
     }
 }
 

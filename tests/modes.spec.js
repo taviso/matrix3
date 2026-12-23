@@ -267,4 +267,34 @@ test.describe('Report Panel: Allowing, Denying, Mutex, & Sandbox Controls', () =
         await report.locator('button#reset').click();
         await expect(report.locator('button#reset')).toBeDisabled();
     });
+
+    test('disabling sandbox preserves pre-configured per-directive rules without conflicting with first-party fallback', async ({ serviceWorker, testbench, openPanel }) => {
+        await setDefaultPolicy(serviceWorker, 3); // bare sandbox (default-src is empty)
+        await testbench.reload();
+
+        const report = await openPanel('report');
+        await expect(report.locator('input#sandbox-enabled')).toBeChecked();
+
+        // Pre-configure script-src 'none' and worker-src 'self' while default-src is still empty
+        const noneScript = getSourceCheckbox(report, "'none'", 'script-src');
+        const selfWorker = getSourceCheckbox(report, "'self'", 'worker-src');
+        await noneScript.check();
+        await selfWorker.check();
+
+        // Unchecking #sandbox-enabled seeds empty columns from firstparty without clobbering configured ones
+        await report.locator('input#sandbox-enabled').uncheck();
+        await waitForPanelIdle(report);
+
+        await expect(await getSourceCheckbox(report, "'self'", 'default-src').locator()).toBeChecked();
+        await expect(await noneScript.locator()).toBeChecked();
+        await expect(await getSourceCheckbox(report, "'self'", 'script-src').locator()).not.toBeChecked();
+        await expect(await getSourceCheckbox(report, "'unsafe-inline'", 'script-src').locator()).not.toBeChecked();
+        await expect(await selfWorker.locator()).toBeChecked();
+        await expect(await getSourceCheckbox(report, "'none'", 'worker-src').locator()).not.toBeChecked();
+
+        // Reload and verify enforcement matches the UI
+        await report.locator('#reload').click();
+        await testbench.waitForLoadState('load');
+        await expect(testbench.locator('#badge-inline-plain')).toHaveText('Blocked');
+    });
 });
