@@ -148,7 +148,7 @@ function applyServerSources() {
                 ? [target, "'self'"]
                 : [target];
             for (let t of targets) {
-                let box = findCheckbox(t, dir, true);
+                let box = findCheckbox(t, dir, { autoAdd: true });
                 if (!box)
                     continue;
                 box.checked = true;
@@ -202,7 +202,7 @@ async function applyTrustGroup(host) {
         for (let entry of dirs) {
             let enable = !entry.startsWith('!');
             let dir = enable ? entry : entry.slice(1);
-            let box = findCheckbox(target, dir, true);
+            let box = findCheckbox(target, dir, { autoAdd: true });
             if (!box)
                 continue;
             box.checked = enable;
@@ -337,7 +337,7 @@ function addSourceCheckboxRow(source, container = directivesTable.tBodies[0])
     return row;
 }
 
-function findCheckbox(source, directive, autoAdd, container = directivesTable.tBodies[0])
+function findCheckbox(source, directive, { autoAdd = false, container = directivesTable.tBodies[0] } = {})
 {
     let cols = utils.getTableColProps(directivesTable, "id");
     let row = Array.from(container.children).find(r => r.source === source);
@@ -356,28 +356,22 @@ function findCheckbox(source, directive, autoAdd, container = directivesTable.tB
     return row?.directives[directive] ?? null;
 }
 
-function setSourceCheckboxState(source, directive, state, className, container = directivesTable.tBodies[0])
+function setSourceCheckbox(source, directive, { checked, className, container = directivesTable.tBodies[0] } = {})
 {
     if (!source)
         return;
-    let box = findCheckbox(source, directive, true, container);
+    let box = findCheckbox(source, directive, { autoAdd: true, container });
     if (!box)
         return;
-    box.checked = state;
+    if (checked !== undefined)
+        box.checked = checked;
     if (className)
-        box.classList.add(className);
-}
-
-function setSourceCheckboxClass(source, directive, className, container = directivesTable.tBodies[0])
-{
-    let box = findCheckbox(source, directive, true, container);
-    if (box)
         box.classList.add(className);
 }
 
 function getSourceCheckboxState(source, directive, container = directivesTable.tBodies[0])
 {
-    return findCheckbox(source, directive, false, container)?.checked;
+    return findCheckbox(source, directive, { container })?.checked;
 }
 
 // Seed the first-party policy when default-src is empty, so the CSP isn't
@@ -399,7 +393,7 @@ async function fallbackToFirstParty(container = directivesTable.tBodies[0]) {
         let dir = Policy.collapseDirective(directive);
         if (!columns.includes(dir) || isColumnChecked(dir))
             continue;
-        sources.forEach(src => setSourceCheckboxState(Policy.importableSource(src), dir, true, undefined, container));
+        sources.forEach(src => setSourceCheckbox(Policy.importableSource(src), dir, { checked: true, container }));
     }
 }
 
@@ -437,7 +431,7 @@ async function getCurrentRules(hostName, container)
 
         let dir = Policy.collapseDirective(directive);
         if (columns.includes(dir))
-            sources.forEach(src => setSourceCheckboxState(Policy.importableSource(src), dir, true, className, container));
+            sources.forEach(src => setSourceCheckbox(Policy.importableSource(src), dir, { checked: true, className, container }));
     }
 }
 
@@ -456,7 +450,7 @@ function setCurrentViolations(data, container)
         for (let src of data[directive]) {
             if (isIgnored(src, dir))
                 continue;
-            setSourceCheckboxClass(src, dir, "violation", container);
+            setSourceCheckbox(src, dir, { className: "violation", container });
         }
     }
 }
@@ -606,7 +600,7 @@ async function populateServerPolicy(tab) {
                     }
                     if (srchelp.name === "URL" || srchelp.name === "Host")
                         src = src.toLowerCase();
-                    setSourceCheckboxState(src, dir, true, undefined, serverFragment);
+                    setSourceCheckbox(src, dir, { checked: true, container: serverFragment });
                 }
             } else {
                 passthru.directives[directive] ??= srcs;
